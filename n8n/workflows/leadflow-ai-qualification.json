@@ -1,0 +1,878 @@
+[
+  {
+    "id": "C77wdMtrjzmqCF9I",
+    "name": "LeadFLow AI",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "lead-intake",
+          "responseMode": "responseNode",
+          "options": {
+            "responseCode": {
+              "values": {}
+            }
+          }
+        },
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2.3,
+        "position": [0, 0],
+        "id": "a8fa225a-be86-40a7-8f66-21030e255fa5",
+        "name": "Webhook",
+        "webhookId": "9523a3c2-63bd-4240-ac8d-3d9208477d5b"
+      },
+      {
+        "parameters": {
+          "jsCode": "const configuredSecret = (typeof process !== 'undefined' && process.env && process.env.N8N_WEBHOOK_SECRET) ? String(process.env.N8N_WEBHOOK_SECRET).trim() : '';\nconst headers = $json.headers ?? {};\nconst providedSecret = String(headers['x-webhook-secret'] ?? headers['X-Webhook-Secret'] ?? '').trim();\n\nconst isAuthorized = !configuredSecret || providedSecret === configuredSecret;\nconst apiBaseUrl = (typeof process !== 'undefined' && process.env && process.env.LEADFLOW_API_BASE_URL) ? String(process.env.LEADFLOW_API_BASE_URL).replace(/\\/$/, '') : 'http://host.docker.internal:8000';\n\nreturn {\n  json: {\n    ...$json,\n    isAuthorized,\n    authMode: configuredSecret ? 'header_secret' : 'local_dev_open',\n    apiBaseUrl\n  }\n};"
+        },
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [208, 0],
+        "id": "auth-check-01",
+        "name": "Verify Webhook Auth"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "id": "cond-auth-ok",
+                "leftValue": "={{ $json.isAuthorized }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [416, 0],
+        "id": "if-authorized-01",
+        "name": "Is Authorized?"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ status: 'unauthorized', message: 'Invalid or missing X-Webhook-Secret header', lead_created: false }) }}",
+          "options": {
+            "responseCode": 401
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [624, 240],
+        "id": "resp-unauth-01",
+        "name": "Respond - Unauthorized"
+      },
+      {
+        "parameters": {
+          "jsCode": "const body = $json.body ?? {};\nconst apiBaseUrl = $json.apiBaseUrl ?? 'http://host.docker.internal:8000';\nconst errors = [];\n\nconst name = typeof body.name === \"string\" ? body.name.trim() : \"\";\nconst email = typeof body.email === \"string\" ? body.email.trim().toLowerCase() : \"\";\nconst phone = typeof body.phone === \"string\" ? body.phone.trim() : \"\";\nconst source = typeof body.source === \"string\" ? body.source.trim().toLowerCase() : \"\";\nconst requirement = typeof body.requirement === \"string\" ? body.requirement.trim() : \"\";\n\nif (!name) {\n  errors.push(\"Name is required\");\n} else if (name.length > 120) {\n  errors.push(\"Name must not exceed 120 characters\");\n}\n\nif (email && !/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) {\n  errors.push(\"Invalid email format\");\n}\n\nif (phone.length > 20) {\n  errors.push(\"Phone must not exceed 20 characters\");\n} else if (\n  phone &&\n  (!/^[+()\\d\\s-]+$/.test(phone) || (phone.match(/\\d/g) || []).length < 7)\n) {\n  errors.push(\"Invalid phone number format\");\n}\n\nif (!source) {\n  errors.push(\"Source is required\");\n} else if (source.length > 50) {\n  errors.push(\"Source must not exceed 50 characters\");\n}\n\nif (!requirement) {\n  errors.push(\"Requirement is required\");\n}\n\nlet budget = null;\nif (body.budget !== undefined && body.budget !== null && body.budget !== \"\") {\n  const budgetString = String(body.budget).trim();\n  if (!/^\\d{1,10}(\\.\\d{1,2})?$/.test(budgetString)) {\n    errors.push(\"Budget must be non-negative with at most 12 digits and 2 decimal places\");\n  } else {\n    budget = Number(budgetString);\n    if (!Number.isFinite(budget)) {\n      errors.push(\"Budget must be a valid number\");\n    }\n  }\n}\n\nreturn {\n  json: {\n    isValid: errors.length === 0,\n    errors,\n    apiBaseUrl,\n    received_at: new Date().toISOString(),\n    lead: {\n      name,\n      email: email || null,\n      phone: phone || null,\n      source,\n      requirement,\n      budget\n    }\n  }\n};"
+        },
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [624, -48],
+        "id": "c0c3edac-6b96-4706-8ec4-ba74215d3943",
+        "name": "Validate Lead Payload"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "id": "95cc434d-aac7-4b70-b676-c7a916f815aa",
+                "leftValue": "={{ $json.isValid }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [832, -48],
+        "id": "59735cc6-477d-44ff-a95b-0f4bb4d4b975",
+        "name": "Is Lead Valid?"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ status: 'validation_error', message: 'Invalid lead payload', errors: $json.errors, lead_created: false }) }}",
+          "options": {
+            "responseCode": 400
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [1056, 176],
+        "id": "resp-validation-err-01",
+        "name": "Respond - Validation Error"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $json.apiBaseUrl + '/api/v1/leads' }}",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ $json.lead }}",
+          "options": {
+            "timeout": 10000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [1056, -144],
+        "id": "c19103d3-7f8a-4826-a4b4-6f7ba09c567e",
+        "name": "Create Lead - FastAPI",
+        "retryOnFail": false,
+        "onError": "continueErrorOutput"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ status: 'backend_unavailable', stage: 'lead_creation', message: 'FastAPI backend is unavailable. Execution recorded.', lead_created: false, execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 503
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [1296, 176],
+        "id": "resp-backend-unavail-01",
+        "name": "Respond - Backend Unavailable"
+      },
+      {
+        "parameters": {
+          "mode": "rules",
+          "rules": {
+            "values": [
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 2
+                  },
+                  "conditions": [
+                    {
+                      "id": "cond-create-201",
+                      "leftValue": "={{ $json.statusCode }}",
+                      "rightValue": 201,
+                      "operator": {
+                        "type": "number",
+                        "operation": "equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "renameOutput": true,
+                "outputKey": "CREATED"
+              },
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 2
+                  },
+                  "conditions": [
+                    {
+                      "id": "cond-create-409",
+                      "leftValue": "={{ $json.statusCode }}",
+                      "rightValue": 409,
+                      "operator": {
+                        "type": "number",
+                        "operation": "equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "renameOutput": true,
+                "outputKey": "DUPLICATE"
+              }
+            ]
+          },
+          "options": {
+            "fallbackOutput": "extra",
+            "renameFallbackOutput": "CREATE_ERROR"
+          }
+        },
+        "type": "n8n-nodes-base.switch",
+        "typeVersion": 3.4,
+        "position": [1296, -144],
+        "id": "switch-create-result-01",
+        "name": "Handle Create Lead Result"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ status: 'duplicate', message: $json.body?.detail ?? 'Duplicate lead already exists', lead_created: false }) }}",
+          "options": {
+            "responseCode": 409
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [1552, 32],
+        "id": "resp-duplicate-01",
+        "name": "Respond - Duplicate Lead"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ status: 'create_error', message: $json.body?.detail ?? 'Failed to create lead in FastAPI', upstream_status: $json.statusCode ?? 502, lead_created: false }) }}",
+          "options": {
+            "responseCode": "={{ ($json.statusCode && $json.statusCode >= 400 && $json.statusCode < 600) ? $json.statusCode : 502 }}"
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [1552, 192],
+        "id": "resp-create-err-01",
+        "name": "Respond - Create Lead Error"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $('Validate Lead Payload').first().json.apiBaseUrl + '/api/v1/leads/' + $json.body.id + '/qualify' }}",
+          "options": {
+            "timeout": 180000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [1552, -160],
+        "id": "qualify-lead-gemini-01",
+        "name": "Qualify Lead - Gemini AI",
+        "retryOnFail": false,
+        "onError": "continueErrorOutput"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "id": "cond-qualify-201",
+                "leftValue": "={{ $json.statusCode }}",
+                "rightValue": 201,
+                "operator": {
+                  "type": "number",
+                  "operation": "equals"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [1792, -160],
+        "id": "if-ai-result-01",
+        "name": "Handle AI Result"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ status: 'qualification_failed', lead_created: true, qualified: false, lead_id: $('Create Lead - FastAPI').first().json.body.id, upstream_status: $json.statusCode ?? 502, message: $json.body?.detail ?? 'Lead was saved, but Gemini qualification failed.' }) }}",
+          "options": {
+            "responseCode": 502
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [2032, 128],
+        "id": "resp-gemini-fail-01",
+        "name": "Respond - Gemini Failure"
+      },
+      {
+        "parameters": {
+          "mode": "rules",
+          "rules": {
+            "values": [
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 2
+                  },
+                  "conditions": [
+                    {
+                      "id": "cond-hot",
+                      "leftValue": "={{ $json.body.status }}",
+                      "rightValue": "HOT",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "renameOutput": true,
+                "outputKey": "HOT"
+              },
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 2
+                  },
+                  "conditions": [
+                    {
+                      "id": "cond-warm",
+                      "leftValue": "={{ $json.body.status }}",
+                      "rightValue": "WARM",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "renameOutput": true,
+                "outputKey": "WARM"
+              },
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 2
+                  },
+                  "conditions": [
+                    {
+                      "id": "cond-cold",
+                      "leftValue": "={{ $json.body.status }}",
+                      "rightValue": "COLD",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "renameOutput": true,
+                "outputKey": "COLD"
+              }
+            ]
+          },
+          "options": {
+            "fallbackOutput": "extra",
+            "ignoreCase": false,
+            "renameFallbackOutput": "UNKNOWN"
+          }
+        },
+        "type": "n8n-nodes-base.switch",
+        "typeVersion": 3.4,
+        "position": [2032, -160],
+        "id": "switch-route-priority-01",
+        "name": "Route Lead by Priority"
+      },
+      {
+        "parameters": {
+          "mode": "manual",
+          "assignments": {
+            "assignments": [
+              { "id": "hot-1", "name": "routing_action", "value": "HIGH_PRIORITY_NOTIFICATION", "type": "string" },
+              { "id": "hot-2", "name": "queue", "value": "sales_high_priority", "type": "string" },
+              { "id": "hot-3", "name": "lead_id", "value": "={{ $json.body.lead_id }}", "type": "number" },
+              { "id": "hot-4", "name": "qualification_id", "value": "={{ $json.body.id }}", "type": "number" },
+              { "id": "hot-5", "name": "score", "value": "={{ $json.body.score }}", "type": "number" },
+              { "id": "hot-6", "name": "priority", "value": "={{ $json.body.status }}", "type": "string" },
+              { "id": "hot-7", "name": "summary", "value": "={{ $json.body.summary }}", "type": "string" },
+              { "id": "hot-8", "name": "score_breakdown", "value": "={{ $json.body.score_breakdown }}", "type": "object" },
+              { "id": "hot-9", "name": "created_at", "value": "={{ $json.body.created_at }}", "type": "string" }
+            ]
+          },
+          "includeOtherFields": false,
+          "options": {}
+        },
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [2288, -352],
+        "id": "set-hot-queue-01",
+        "name": "HOT - Sales Queue"
+      },
+      {
+        "parameters": {
+          "mode": "manual",
+          "assignments": {
+            "assignments": [
+              { "id": "warm-1", "name": "routing_action", "value": "FOLLOW_UP_REQUIRED", "type": "string" },
+              { "id": "warm-2", "name": "queue", "value": "sales_follow_up", "type": "string" },
+              { "id": "warm-3", "name": "lead_id", "value": "={{ $json.body.lead_id }}", "type": "number" },
+              { "id": "warm-4", "name": "qualification_id", "value": "={{ $json.body.id }}", "type": "number" },
+              { "id": "warm-5", "name": "score", "value": "={{ $json.body.score }}", "type": "number" },
+              { "id": "warm-6", "name": "priority", "value": "={{ $json.body.status }}", "type": "string" },
+              { "id": "warm-7", "name": "summary", "value": "={{ $json.body.summary }}", "type": "string" },
+              { "id": "warm-8", "name": "score_breakdown", "value": "={{ $json.body.score_breakdown }}", "type": "object" },
+              { "id": "warm-9", "name": "created_at", "value": "={{ $json.body.created_at }}", "type": "string" }
+            ]
+          },
+          "includeOtherFields": false,
+          "options": {}
+        },
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [2288, -208],
+        "id": "set-warm-queue-01",
+        "name": "WARM - Follow-up Queue"
+      },
+      {
+        "parameters": {
+          "mode": "manual",
+          "assignments": {
+            "assignments": [
+              { "id": "cold-1", "name": "routing_action", "value": "NURTURE_LEAD", "type": "string" },
+              { "id": "cold-2", "name": "queue", "value": "marketing_nurture", "type": "string" },
+              { "id": "cold-3", "name": "lead_id", "value": "={{ $json.body.lead_id }}", "type": "number" },
+              { "id": "cold-4", "name": "qualification_id", "value": "={{ $json.body.id }}", "type": "number" },
+              { "id": "cold-5", "name": "score", "value": "={{ $json.body.score }}", "type": "number" },
+              { "id": "cold-6", "name": "priority", "value": "={{ $json.body.status }}", "type": "string" },
+              { "id": "cold-7", "name": "summary", "value": "={{ $json.body.summary }}", "type": "string" },
+              { "id": "cold-8", "name": "score_breakdown", "value": "={{ $json.body.score_breakdown }}", "type": "object" },
+              { "id": "cold-9", "name": "created_at", "value": "={{ $json.body.created_at }}", "type": "string" }
+            ]
+          },
+          "includeOtherFields": false,
+          "options": {}
+        },
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [2288, -64],
+        "id": "set-cold-queue-01",
+        "name": "COLD - Nurture Queue"
+      },
+      {
+        "parameters": {
+          "mode": "manual",
+          "assignments": {
+            "assignments": [
+              { "id": "unk-1", "name": "routing_action", "value": "MANUAL_REVIEW_REQUIRED", "type": "string" },
+              { "id": "unk-2", "name": "queue", "value": "manual_review", "type": "string" },
+              { "id": "unk-3", "name": "lead_id", "value": "={{ $json.body.lead_id }}", "type": "number" },
+              { "id": "unk-4", "name": "qualification_id", "value": "={{ $json.body.id }}", "type": "number" },
+              { "id": "unk-5", "name": "score", "value": "={{ $json.body.score }}", "type": "number" },
+              { "id": "unk-6", "name": "priority", "value": "={{ $json.body.status ?? 'UNKNOWN' }}", "type": "string" },
+              { "id": "unk-7", "name": "summary", "value": "={{ $json.body.summary }}", "type": "string" },
+              { "id": "unk-8", "name": "score_breakdown", "value": "={{ $json.body.score_breakdown }}", "type": "object" },
+              { "id": "unk-9", "name": "created_at", "value": "={{ $json.body.created_at }}", "type": "string" }
+            ]
+          },
+          "includeOtherFields": false,
+          "options": {}
+        },
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [2288, 80],
+        "id": "set-fallback-queue-01",
+        "name": "Fallback - Unknown Priority"
+      },
+      {
+        "parameters": {
+          "jsCode": "const env = (typeof process !== 'undefined' && process.env) ? process.env : {};\nconst tgToken = String(env.N8N_TELEGRAM_BOT_TOKEN ?? '').trim();\nconst tgChatId = String(env.N8N_TELEGRAM_CHAT_ID ?? '').trim();\nconst sendTelegram = Boolean(tgToken && tgChatId && $json.priority === 'HOT');\n\nconst channelMap = {\n  HOT: 'telegram_and_email',\n  WARM: 'email_followup',\n  COLD: 'nurture_sequence'\n};\n\nconst subject = `[${$json.priority} LEAD] Score ${$json.score}/100 - Lead #${$json.lead_id}`;\nconst alertText = `${subject}\\nQueue: ${$json.queue}\\nAction: ${$json.routing_action}\\nSummary: ${$json.summary}`;\n\nreturn {\n  json: {\n    ...$json,\n    notification: {\n      channel: channelMap[$json.priority] ?? 'manual_review',\n      subject,\n      status: sendTelegram ? 'dispatching_telegram' : 'queued_locally',\n      telegram_url: sendTelegram ? `https://api.telegram.org/bot${tgToken}/sendMessage` : null,\n      telegram_chat_id: sendTelegram ? tgChatId : null,\n      alert_text: alertText,\n      send_telegram: sendTelegram\n    }\n  }\n};"
+        },
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [2544, -144],
+        "id": "code-notify-prep-01",
+        "name": "Prepare Notification Alert"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "id": "cond-tg-send",
+                "leftValue": "={{ $json.notification.send_telegram }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [2784, -144],
+        "id": "if-send-tg-01",
+        "name": "Should Send Telegram Alert?"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $json.notification.telegram_url }}",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ { chat_id: $json.notification.telegram_chat_id, text: $json.notification.alert_text } }}",
+          "options": {
+            "timeout": 10000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [3024, -240],
+        "id": "http-send-tg-01",
+        "name": "Send Telegram HOT Alert",
+        "retryOnFail": false,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify((() => { const base = $('Prepare Notification Alert').first().json; const tgSent = base.notification.send_telegram && $json.statusCode === 200; return { status: 'qualified', lead_created: true, qualified: true, lead_id: base.lead_id, qualification_id: base.qualification_id, score: base.score, priority: base.priority, routing_action: base.routing_action, queue: base.queue, notification_channel: base.notification.channel, notification_status: base.notification.send_telegram ? (tgSent ? 'sent' : 'failed_non_blocking') : 'queued_locally', summary: base.summary, created_at: base.created_at }; })()) }}",
+          "options": {
+            "responseCode": 201
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [3280, -144],
+        "id": "resp-success-01",
+        "name": "Respond - Qualification Success"
+      }
+    ],
+    "connections": {
+      "Webhook": {
+        "main": [
+          [
+            {
+              "node": "Verify Webhook Auth",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Verify Webhook Auth": {
+        "main": [
+          [
+            {
+              "node": "Is Authorized?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is Authorized?": {
+        "main": [
+          [
+            {
+              "node": "Validate Lead Payload",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond - Unauthorized",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Validate Lead Payload": {
+        "main": [
+          [
+            {
+              "node": "Is Lead Valid?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is Lead Valid?": {
+        "main": [
+          [
+            {
+              "node": "Create Lead - FastAPI",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond - Validation Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Create Lead - FastAPI": {
+        "main": [
+          [
+            {
+              "node": "Handle Create Lead Result",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond - Backend Unavailable",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Handle Create Lead Result": {
+        "main": [
+          [
+            {
+              "node": "Qualify Lead - Gemini AI",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond - Duplicate Lead",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond - Create Lead Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Qualify Lead - Gemini AI": {
+        "main": [
+          [
+            {
+              "node": "Handle AI Result",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond - Gemini Failure",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Handle AI Result": {
+        "main": [
+          [
+            {
+              "node": "Route Lead by Priority",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond - Gemini Failure",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Route Lead by Priority": {
+        "main": [
+          [
+            {
+              "node": "HOT - Sales Queue",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "WARM - Follow-up Queue",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "COLD - Nurture Queue",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Fallback - Unknown Priority",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "HOT - Sales Queue": {
+        "main": [
+          [
+            {
+              "node": "Prepare Notification Alert",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "WARM - Follow-up Queue": {
+        "main": [
+          [
+            {
+              "node": "Prepare Notification Alert",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "COLD - Nurture Queue": {
+        "main": [
+          [
+            {
+              "node": "Prepare Notification Alert",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fallback - Unknown Priority": {
+        "main": [
+          [
+            {
+              "node": "Prepare Notification Alert",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare Notification Alert": {
+        "main": [
+          [
+            {
+              "node": "Should Send Telegram Alert?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Should Send Telegram Alert?": {
+        "main": [
+          [
+            {
+              "node": "Send Telegram HOT Alert",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond - Qualification Success",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Send Telegram HOT Alert": {
+        "main": [
+          [
+            {
+              "node": "Respond - Qualification Success",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "binaryMode": "separate",
+      "errorWorkflow": "LeadflowErrorHandler01"
+    }
+  }
+]
