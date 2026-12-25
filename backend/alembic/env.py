@@ -9,7 +9,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.database import DATABASE_URL  # noqa: E402
+from app.database import CONNECT_ARGS, DATABASE_URL  # noqa: E402
 from app.models import Base  # noqa: E402
 
 # Alembic Config object
@@ -41,6 +41,7 @@ def run_migrations_online() -> None:
     connectable = create_engine(
         DATABASE_URL,
         poolclass=pool.NullPool,
+        connect_args=CONNECT_ARGS,
     )
 
     with connectable.connect() as connection:
