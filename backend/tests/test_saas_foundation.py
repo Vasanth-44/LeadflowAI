@@ -113,15 +113,56 @@ def test_external_intake_auth_spam_tenant_and_rate_limit(
         json={
             "name": "Real Website Lead",
             "email": "real@example.com",
+            "phone": "+91 9811122233",
             "company": "FinEdge",
+            "industry": "Finance & Fintech",
+            "project_type": "CRM & Workflow Automation",
+            "source": "hosted_form",
             "message": "Need custom CRM dashboard",
+            "budget": "150000",
+            "budget_currency": "INR",
             "timeline": "2 weeks",
+            "additional_notes": "Prefer weekly demos",
             "idempotency_key": "web-101",
         },
     )
     assert ok.status_code == 201
-    assert ok.json()["source"] == "website_webhook"
-    assert ok.json()["company"] == "FinEdge"
+    created = ok.json()
+    assert created["source"] == "hosted_form"
+    assert created["company"] == "FinEdge"
+    assert created["industry"] == "Finance & Fintech"
+    assert created["project_type"] == "CRM & Workflow Automation"
+    assert created["additional_notes"] == "Prefer weekly demos"
+
+    # Idempotent replay returns 200 without creating a second row
+    replay = client.post(
+        "/api/v1/intake",
+        headers={"X-Intake-Secret": "top-secret-intake"},
+        json={
+            "name": "Real Website Lead",
+            "email": "real@example.com",
+            "source": "hosted_form",
+            "message": "Need custom CRM dashboard",
+            "idempotency_key": "web-101",
+        },
+    )
+    assert replay.status_code == 200
+    assert replay.headers.get("X-Idempotent-Replay") == "true"
+    assert replay.json()["id"] == created["id"]
+
+    # Same email + requirement with a different idempotency_key triggers 409 duplicate
+    dup = client.post(
+        "/api/v1/intake",
+        headers={"X-Intake-Secret": "top-secret-intake"},
+        json={
+            "name": "Real Website Lead",
+            "email": "real@example.com",
+            "source": "hosted_form",
+            "message": "Need custom CRM dashboard",
+            "idempotency_key": "web-102",
+        },
+    )
+    assert dup.status_code == 409
 
     monkeypatch.setattr(intake_rate_limiter, "max_requests", 1)
     intake_rate_limiter.reset()
