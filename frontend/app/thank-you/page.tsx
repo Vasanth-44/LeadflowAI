@@ -2,7 +2,21 @@ import React from "react";
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, Layers, MailCheck } from "lucide-react";
 
-export default function ThankYouPage() {
+const DEFAULT_FORM_PATH = "/submit-inquiry?agency=leadflow&utm_source=chatgpt.com";
+
+export default async function ThankYouPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const agency = typeof params.agency === "string" ? params.agency : null;
+  const utm = typeof params.utm_source === "string" ? params.utm_source : null;
+  const qs = new URLSearchParams();
+  if (agency) qs.set("agency", agency);
+  if (utm) qs.set("utm_source", utm);
+  const backHref = qs.toString() ? `/submit-inquiry?${qs.toString()}` : DEFAULT_FORM_PATH;
+
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900">
       <header className="border-b border-slate-200/80 bg-white">
@@ -38,7 +52,7 @@ export default function ThankYouPage() {
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link
-              href="/submit-inquiry"
+              href={backHref}
               className="inline-flex items-center gap-2 rounded-lg bg-[#0b1120] px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
             >
               <ArrowLeft className="h-3.5 w-3.5" />

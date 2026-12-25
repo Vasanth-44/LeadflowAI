@@ -15,9 +15,15 @@ export default function LeadSourcesPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const origin =
-    typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
-  const slugQuery = user?.agency_slug ? `?agency=${encodeURIComponent(user.agency_slug)}` : "";
-  const hostedFormUrl = `${origin}/submit-inquiry${slugQuery}`;
+    typeof window !== "undefined"
+      ? window.location.origin
+      : (process.env.NEXT_PUBLIC_APP_URL || "https://leadflow-ai-ten-blond.vercel.app").replace(/\/$/, "");
+  const activeSlug = user?.agency_slug || "leadflow";
+  const slugQuery = `?agency=${encodeURIComponent(activeSlug)}`;
+  const hostedFormUrl =
+    process.env.NEXT_PUBLIC_HOSTED_FORM_URL && (!user?.agency_slug || user.agency_slug === "leadflow")
+      ? process.env.NEXT_PUBLIC_HOSTED_FORM_URL
+      : `${origin}/submit-inquiry${slugQuery}`;
   const embedUrl = `${origin}/embed/inquiry${slugQuery}`;
   const embedSnippet = `<iframe src="${embedUrl}" title="Project Inquiry Form" width="100%" height="780" style="border:0;border-radius:12px;"></iframe>`;
   const intakeEndpoint = `${API_BASE_URL}/api/v1/intake`;

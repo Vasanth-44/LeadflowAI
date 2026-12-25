@@ -124,7 +124,10 @@ function LoginFormContent() {
 
         <p className="mt-6 text-center text-xs text-zinc-500">
           Looking for the public customer inquiry form?{" "}
-          <Link href="/submit-inquiry" className="font-medium text-zinc-800 underline">
+          <Link
+            href="/submit-inquiry?agency=leadflow&utm_source=chatgpt.com"
+            className="font-medium text-zinc-800 underline"
+          >
             Open public form
           </Link>
         </p>

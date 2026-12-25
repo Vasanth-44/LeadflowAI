@@ -143,7 +143,9 @@ export function PublicInquiryForm({
       if (embedded) {
         setEmbeddedSuccess(true);
       } else {
-        router.push("/thank-you");
+        const search =
+          typeof window !== "undefined" ? window.location.search : "";
+        router.push(`/thank-you${search}`);
       }
     } catch {
       setError("Network error while sending your inquiry. Please retry.");
