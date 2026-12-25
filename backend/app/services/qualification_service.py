@@ -29,6 +29,8 @@ class QualificationAnalysisError(Exception):
 def qualify_lead(
     db: Session,
     lead_id: int,
+    *,
+    agency_id: int | None = None,
 ) -> LeadQualification:
     """
     Analyze a lead, calculate its score, and persist qualification history.
@@ -37,12 +39,23 @@ def qualify_lead(
     Qualification and activity records are committed atomically.
     """
 
-    # STEP 1: Fetch only the required lead information.
-    lead_data = db.execute(
-        select(Lead.id, Lead.name, Lead.requirement).where(
-            Lead.id == lead_id
-        )
-    ).one_or_none()
+    # STEP 1: Fetch lead context needed for AI extraction (tenant-scoped when agency_id set).
+    stmt = select(
+        Lead.id,
+        Lead.name,
+        Lead.requirement,
+        Lead.company,
+        Lead.industry,
+        Lead.project_type,
+        Lead.budget,
+        Lead.budget_currency,
+        Lead.timeline,
+        Lead.additional_notes,
+    ).where(Lead.id == lead_id)
+    if agency_id is not None:
+        stmt = stmt.where(Lead.agency_id == agency_id)
+
+    lead_data = db.execute(stmt).one_or_none()
 
     if lead_data is None:
         db.rollback()
@@ -51,10 +64,35 @@ def qualify_lead(
         )
 
     lead_name = lead_data.name
-    requirement = lead_data.requirement
+    context_parts = [lead_data.requirement]
+    extra_lines: list[str] = []
+    if lead_data.company:
+        extra_lines.append(f"Company: {lead_data.company}")
+    if lead_data.industry:
+        extra_lines.append(f"Industry: {lead_data.industry}")
+    if lead_data.project_type:
+        extra_lines.append(f"Project type: {lead_data.project_type}")
+    if lead_data.budget is not None:
+        currency = lead_data.budget_currency or "INR"
+        extra_lines.append(f"Estimated budget: {currency} {lead_data.budget}")
+    if lead_data.timeline:
+        extra_lines.append(f"Expected timeline: {lead_data.timeline}")
+    if lead_data.additional_notes:
+        extra_lines.append(f"Additional details: {lead_data.additional_notes}")
 
-    # STEP 2: Close the read transaction before calling Gemini.
-    db.rollback()
+    requirement = (
+        f"{lead_data.requirement}\n\nAdditional structured context:\n" + "\n".join(extra_lines)
+        if extra_lines
+        else lead_data.requirement
+    )
+
+    # STEP 2: Close the read transaction and mark ai_status PENDING before calling Gemini.
+    lead_ref = db.get(Lead, lead_id)
+    if lead_ref is not None:
+        lead_ref.ai_status = "PENDING"
+        db.commit()
+    else:
+        db.rollback()
 
     # STEP 3: Extract structured information using Gemini.
     try:
@@ -70,6 +108,13 @@ def qualify_lead(
             lead_id,
             exc.__class__.__name__,
         )
+        try:
+            failed_lead = db.get(Lead, lead_id)
+            if failed_lead is not None:
+                failed_lead.ai_status = "FAILED"
+                db.commit()
+        except SQLAlchemyError:
+            db.rollback()
         raise QualificationAnalysisError(
             "Unable to analyze this lead. Please try again later."
         ) from exc
@@ -94,6 +139,8 @@ def qualify_lead(
             raise LeadNotFoundError(
                 f"Lead with id {lead_id} no longer exists."
             )
+
+        lead.ai_status = "COMPLETED"
 
         qualification = LeadQualification(
             lead_id=lead_id,
@@ -150,9 +197,17 @@ def qualify_lead(
         raise
 
 
-def _ensure_lead_exists(db: Session, lead_id: int) -> None:
-    """Verify a lead exists without loading unnecessary columns or relationships."""
-    exists = db.scalar(select(Lead.id).where(Lead.id == lead_id))
+def _ensure_lead_exists(
+    db: Session,
+    lead_id: int,
+    *,
+    agency_id: int | None = None,
+) -> None:
+    """Verify a lead exists (and belongs to agency_id when scoped)."""
+    stmt = select(Lead.id).where(Lead.id == lead_id)
+    if agency_id is not None:
+        stmt = stmt.where(Lead.agency_id == agency_id)
+    exists = db.scalar(stmt)
     if exists is None:
         raise LeadNotFoundError(f"Lead with id {lead_id} not found.")
 
@@ -160,9 +215,11 @@ def _ensure_lead_exists(db: Session, lead_id: int) -> None:
 def get_lead_qualifications(
     db: Session,
     lead_id: int,
+    *,
+    agency_id: int | None = None,
 ) -> list[LeadQualification]:
     """Return all qualification records for a lead, newest first."""
-    _ensure_lead_exists(db, lead_id)
+    _ensure_lead_exists(db, lead_id, agency_id=agency_id)
     stmt = (
         select(LeadQualification)
         .where(LeadQualification.lead_id == lead_id)
@@ -177,9 +234,11 @@ def get_lead_qualifications(
 def get_lead_activities(
     db: Session,
     lead_id: int,
+    *,
+    agency_id: int | None = None,
 ) -> list[LeadActivity]:
     """Return all activity records for a lead in chronological order."""
-    _ensure_lead_exists(db, lead_id)
+    _ensure_lead_exists(db, lead_id, agency_id=agency_id)
     stmt = (
         select(LeadActivity)
         .where(LeadActivity.lead_id == lead_id)

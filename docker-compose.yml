@@ -45,7 +45,12 @@ services:
       N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-}
       N8N_TELEGRAM_BOT_TOKEN: ${N8N_TELEGRAM_BOT_TOKEN:-}
       N8N_TELEGRAM_CHAT_ID: ${N8N_TELEGRAM_CHAT_ID:-}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
       LEADFLOW_API_BASE_URL: ${LEADFLOW_API_BASE_URL:-http://host.docker.internal:8000}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-no-reply@leadflow.local}
+      BUSINESS_NAME: ${BUSINESS_NAME:-Leadflow Demo Agency}
 
       DB_TYPE: postgresdb
       DB_POSTGRESDB_HOST: postgres
@@ -84,11 +89,30 @@ services:
       DB_NAME: ${POSTGRES_DB}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
-      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      INTAKE_WEBHOOK_SECRET: ${INTAKE_WEBHOOK_SECRET:-}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-no-reply@leadflow.local}
+      PUBLIC_RATE_LIMIT_PER_MINUTE: ${PUBLIC_RATE_LIMIT_PER_MINUTE:-30}
+      AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-15}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
 
     depends_on:
       postgres:
         condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: leadflow-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
 
   frontend:
     build:
@@ -106,6 +130,7 @@ services:
 
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://127.0.0.1:8000}
+      BACKEND_INTERNAL_URL: http://backend:8000
 
     depends_on:
       - backend

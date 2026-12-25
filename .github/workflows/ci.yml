@@ -1,0 +1,66 @@
+name: LEADFLOW AI CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: leadflow_test_user
+          POSTGRES_PASSWORD: leadflow_test_pass
+          POSTGRES_DB: leadflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install backend dependencies
+        working-directory: backend
+        run: pip install -r requirements.txt
+      - name: Syntax, Alembic & Pytest
+        working-directory: backend
+        env:
+          DB_USER: leadflow_test_user
+          DB_PASSWORD: leadflow_test_pass
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_NAME: leadflow_test
+        run: |
+          python -m compileall -q app tests
+          python -m alembic upgrade head
+          python -m alembic check
+          python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: TypeScript, ESLint & Build
+        working-directory: frontend
+        run: |
+          npx tsc --noEmit
+          npm run lint
+          npm run build

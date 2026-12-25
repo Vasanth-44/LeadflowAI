@@ -32,12 +32,12 @@ def _create_sample_lead(client: TestClient) -> dict:
 
 
 def test_qualify_lead_endpoint_persists_and_returns_qualification(
-    client: TestClient,
+    auth_client: TestClient,
     db_session: Session,
     monkeypatch,
 ) -> None:
     """POST /api/v1/leads/{id}/qualify runs mocked Gemini + scoring and persists history."""
-    lead = _create_sample_lead(client)
+    lead = _create_sample_lead(auth_client)
     lead_id = lead["id"]
 
     mocked_analysis = LeadAnalysis(
@@ -60,7 +60,7 @@ def test_qualify_lead_endpoint_persists_and_returns_qualification(
         lambda requirement: mocked_analysis,
     )
 
-    resp = client.post(f"/api/v1/leads/{lead_id}/qualify")
+    resp = auth_client.post(f"/api/v1/leads/{lead_id}/qualify")
     assert resp.status_code == 201
     body = resp.json()
 
@@ -73,7 +73,7 @@ def test_qualify_lead_endpoint_persists_and_returns_qualification(
     assert body["created_at"]
 
     # Sales lifecycle status remains decoupled from AI priority
-    lead_resp = client.get(f"/api/v1/leads/{lead_id}")
+    lead_resp = auth_client.get(f"/api/v1/leads/{lead_id}")
     assert lead_resp.status_code == 200
     assert lead_resp.json()["status"] == "NEW"
 
@@ -92,14 +92,14 @@ def test_qualify_lead_endpoint_persists_and_returns_qualification(
 
 
 def test_get_lead_qualifications_empty_and_newest_first(
-    client: TestClient,
+    auth_client: TestClient,
     db_session: Session,
 ) -> None:
     """GET /api/v1/leads/{id}/qualifications returns [] when empty and newest-first otherwise."""
-    lead = _create_sample_lead(client)
+    lead = _create_sample_lead(auth_client)
     lead_id = lead["id"]
 
-    empty_resp = client.get(f"/api/v1/leads/{lead_id}/qualifications")
+    empty_resp = auth_client.get(f"/api/v1/leads/{lead_id}/qualifications")
     assert empty_resp.status_code == 200
     assert empty_resp.json() == []
 
@@ -123,7 +123,7 @@ def test_get_lead_qualifications_empty_and_newest_first(
     db_session.add_all([older, newer])
     db_session.commit()
 
-    history_resp = client.get(f"/api/v1/leads/{lead_id}/qualifications")
+    history_resp = auth_client.get(f"/api/v1/leads/{lead_id}/qualifications")
     assert history_resp.status_code == 200
     items = history_resp.json()
     assert len(items) == 2
@@ -135,12 +135,14 @@ def test_get_lead_qualifications_empty_and_newest_first(
 
 
 def test_get_lead_activities_empty_and_chronological_order(
-    client: TestClient,
+    auth_client: TestClient,
     db_session: Session,
 ) -> None:
     """GET /api/v1/leads/{id}/activities returns [] when empty and chronological order otherwise."""
-    # Insert a bare Lead directly so it starts with zero activity rows
+    agency_id = auth_client.get("/api/v1/auth/me").json()["agency_id"]
+    # Insert a bare Lead directly in the authenticated agency so it starts with zero activity rows
     lead = Lead(
+        agency_id=agency_id,
         name="Bare Lead",
         email="bare@boutique.in",
         requirement="Verify empty and chronological activity history",
@@ -150,7 +152,7 @@ def test_get_lead_activities_empty_and_chronological_order(
     db_session.refresh(lead)
     lead_id = lead.id
 
-    empty_resp = client.get(f"/api/v1/leads/{lead_id}/activities")
+    empty_resp = auth_client.get(f"/api/v1/leads/{lead_id}/activities")
     assert empty_resp.status_code == 200
     assert empty_resp.json() == []
 
@@ -175,7 +177,7 @@ def test_get_lead_activities_empty_and_chronological_order(
     db_session.add_all([second, first])
     db_session.commit()
 
-    activities_resp = client.get(f"/api/v1/leads/{lead_id}/activities")
+    activities_resp = auth_client.get(f"/api/v1/leads/{lead_id}/activities")
     assert activities_resp.status_code == 200
     items = activities_resp.json()
     assert len(items) == 2
@@ -190,7 +192,7 @@ def test_get_lead_activities_empty_and_chronological_order(
 
 
 def test_missing_lead_returns_404_for_all_phase2_endpoints(
-    client: TestClient,
+    auth_client: TestClient,
     monkeypatch,
 ) -> None:
     """All three qualification/activity endpoints return 404 for nonexistent leads."""
@@ -203,19 +205,19 @@ def test_missing_lead_returns_404_for_all_phase2_endpoints(
 
     monkeypatch.setattr(qualification_service, "analyze_lead", fail_if_called)
 
-    assert client.post("/api/v1/leads/999999/qualify").status_code == 404
+    assert auth_client.post("/api/v1/leads/999999/qualify").status_code == 404
     assert called is False
-    assert client.get("/api/v1/leads/999999/qualifications").status_code == 404
-    assert client.get("/api/v1/leads/999999/activities").status_code == 404
+    assert auth_client.get("/api/v1/leads/999999/qualifications").status_code == 404
+    assert auth_client.get("/api/v1/leads/999999/activities").status_code == 404
 
 
 def test_gemini_failure_returns_502_without_leaking_details(
-    client: TestClient,
+    auth_client: TestClient,
     db_session: Session,
     monkeypatch,
 ) -> None:
     """Gemini failures return a safe 502 error and leave qualification/activity empty."""
-    lead = _create_sample_lead(client)
+    lead = _create_sample_lead(auth_client)
     lead_id = lead["id"]
 
     def fail_gemini(requirement: str):
@@ -223,7 +225,7 @@ def test_gemini_failure_returns_502_without_leaking_details(
 
     monkeypatch.setattr(qualification_service, "analyze_lead", fail_gemini)
 
-    resp = client.post(f"/api/v1/leads/{lead_id}/qualify")
+    resp = auth_client.post(f"/api/v1/leads/{lead_id}/qualify")
     assert resp.status_code == 502
     detail = resp.json()["detail"]
     assert "AIzaFakeKey123" not in detail

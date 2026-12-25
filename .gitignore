@@ -14,5 +14,6 @@ out/
 *.tsbuildinfo
 next-env.d.ts
 *.log
+infra/backups/
 .DS_Store
 Thumbs.db

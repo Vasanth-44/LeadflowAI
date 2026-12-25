@@ -202,16 +202,19 @@ def test_foreign_key_and_score_check_constraints_enforced(db_session: Session) -
 
 
 def test_cascade_deletion_and_sibling_lead_preservation(
-    client: TestClient,
+    auth_client: TestClient,
     db_session: Session,
 ) -> None:
     """Deleting a lead cascades to its children while preserving sibling leads."""
+    agency_id = auth_client.get("/api/v1/auth/me").json()["agency_id"]
     lead_to_delete = Lead(
+        agency_id=agency_id,
         name="Cascade Target",
         email="cascade@example.com",
         requirement="Delete me with children",
     )
     preserved_lead = Lead(
+        agency_id=agency_id,
         name="Preserved Sibling",
         email="preserve@example.com",
         requirement="Must remain untouched",
@@ -257,7 +260,7 @@ def test_cascade_deletion_and_sibling_lead_preservation(
     db_session.commit()
 
     # Delete via existing API endpoint to ensure existing API route + ON DELETE CASCADE work together
-    resp = client.delete(f"/api/v1/leads/{deleted_id}")
+    resp = auth_client.delete(f"/api/v1/leads/{deleted_id}")
     assert resp.status_code == 200
 
     db_session.expire_all()

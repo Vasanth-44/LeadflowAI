@@ -2,6 +2,12 @@ from fastapi import APIRouter, Depends, HTTPException, Path, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.deps import (
+    AuthContext,
+    RequestPrincipal,
+    get_auth_context,
+    require_user_or_internal_service,
+)
 from app.database import get_db
 from app.schemas.qualification import (
     LeadActivityResponse,
@@ -27,11 +33,16 @@ router = APIRouter(
 )
 def qualify_lead_endpoint(
     lead_id: int = Path(..., ge=1, description="Lead ID"),
+    principal: RequestPrincipal = Depends(require_user_or_internal_service),
     db: Session = Depends(get_db),
 ) -> LeadQualificationResponse:
     """Run AI extraction + deterministic scoring and persist qualification history."""
     try:
-        qualification = qualification_service.qualify_lead(db, lead_id)
+        qualification = qualification_service.qualify_lead(
+            db,
+            lead_id,
+            agency_id=principal.agency_id,
+        )
         return LeadQualificationResponse.model_validate(qualification)
     except LeadNotFoundError as exc:
         raise HTTPException(
@@ -58,11 +69,16 @@ def qualify_lead_endpoint(
 )
 def list_lead_qualifications_endpoint(
     lead_id: int = Path(..., ge=1, description="Lead ID"),
+    ctx: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> list[LeadQualificationResponse]:
-    """Return all qualification records for a lead, ordered newest first."""
+    """Return all qualification records for a tenant-scoped lead, ordered newest first."""
     try:
-        records = qualification_service.get_lead_qualifications(db, lead_id)
+        records = qualification_service.get_lead_qualifications(
+            db,
+            lead_id,
+            agency_id=ctx.agency.id,
+        )
         return [LeadQualificationResponse.model_validate(item) for item in records]
     except LeadNotFoundError as exc:
         raise HTTPException(
@@ -84,11 +100,16 @@ def list_lead_qualifications_endpoint(
 )
 def list_lead_activities_endpoint(
     lead_id: int = Path(..., ge=1, description="Lead ID"),
+    ctx: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> list[LeadActivityResponse]:
-    """Return all activity records for a lead in chronological order."""
+    """Return all activity records for a tenant-scoped lead in chronological order."""
     try:
-        records = qualification_service.get_lead_activities(db, lead_id)
+        records = qualification_service.get_lead_activities(
+            db,
+            lead_id,
+            agency_id=ctx.agency.id,
+        )
         return [LeadActivityResponse.model_validate(item) for item in records]
     except LeadNotFoundError as exc:
         raise HTTPException(

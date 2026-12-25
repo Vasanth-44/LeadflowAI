@@ -1,9 +1,18 @@
+from datetime import date
 import math
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
+from fastapi.responses import PlainTextResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.deps import (
+    AuthContext,
+    RequestPrincipal,
+    get_auth_context,
+    require_roles,
+    require_user_or_internal_service,
+)
 from app.database import get_db
 from app.schemas.lead import (
     LeadAnalyticsResponse,
@@ -14,8 +23,27 @@ from app.schemas.lead import (
 )
 from app.services import lead_service
 from app.services.lead_service import DuplicateLeadError
+from app.services.workspace_service import AgencyNotFoundError
 
 router = APIRouter(prefix="/api/v1/leads", tags=["Leads"])
+
+
+def _serialize_leads(db: Session, leads: list) -> list[LeadResponse]:
+    """Attach each lead's latest qualification score/priority in a single batched query."""
+    qual_map = lead_service.get_latest_qualification_map(db, [item.id for item in leads])
+    responses: list[LeadResponse] = []
+    for item in leads:
+        base = LeadResponse.model_validate(item)
+        latest = qual_map.get(item.id)
+        if latest is not None:
+            base = base.model_copy(
+                update={
+                    "latest_qualification_score": latest[0],
+                    "latest_qualification_status": latest[1],
+                }
+            )
+        responses.append(base)
+    return responses
 
 
 @router.post(
@@ -26,12 +54,28 @@ router = APIRouter(prefix="/api/v1/leads", tags=["Leads"])
 )
 def create_lead_endpoint(
     payload: LeadCreate,
+    response: Response,
+    principal: RequestPrincipal = Depends(require_user_or_internal_service),
     db: Session = Depends(get_db),
 ) -> LeadResponse:
-    """Create and persist a new lead in PostgreSQL."""
+    """Create and persist a new tenant-scoped lead in PostgreSQL, honoring idempotency_key."""
+    actor = "n8n" if principal.is_internal_service else f"user:{principal.user.id}" if principal.user else "system"
     try:
-        lead = lead_service.create_lead(db, payload)
-        return LeadResponse.model_validate(lead)
+        lead, is_replay = lead_service.create_lead_with_idempotency(
+            db,
+            payload,
+            agency_id=principal.agency_id,
+            actor=actor,
+        )
+        if is_replay:
+            response.status_code = status.HTTP_200_OK
+            response.headers["X-Idempotent-Replay"] = "true"
+        return _serialize_leads(db, [lead])[0]
+    except AgencyNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
     except DuplicateLeadError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -56,28 +100,46 @@ def list_leads_endpoint(
     lead_status: str | None = Query(
         default=None,
         alias="status",
-        description="Filter by lead status (e.g., NEW, QUALIFIED)",
+        description="Filter by lead status",
     ),
     source: str | None = Query(
         default=None,
-        description="Filter by lead source (e.g., website, telegram)",
+        description="Filter by lead source (e.g., hosted_form, website)",
+    ),
+    priority: str | None = Query(
+        default=None,
+        description="Filter by latest AI priority (HOT, WARM, COLD, UNQUALIFIED)",
     ),
     search: str | None = Query(
         default=None,
-        description="Case-insensitive search across name and email",
+        description="Case-insensitive search across name, email, and company",
     ),
+    assigned_to_user_id: int | None = Query(
+        default=None,
+        ge=0,
+        description="Filter by owner user ID (0 for unassigned)",
+    ),
+    date_from: date | None = Query(default=None, description="Filter created_at >= YYYY-MM-DD"),
+    date_to: date | None = Query(default=None, description="Filter created_at <= YYYY-MM-DD"),
+    ctx: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> LeadListResponse:
-    """Retrieve paginated leads filtered by status, source, or search query."""
+    """Retrieve tenant-scoped paginated leads filtered by status, source, priority, owner, dates, or search query."""
     try:
         items, total = lead_service.list_leads(
             db,
+            agency_id=ctx.agency.id,
             page=page,
             page_size=page_size,
             status=lead_status,
             source=source,
+            priority=priority,
             search=search,
+            assigned_to_user_id=assigned_to_user_id,
+            date_from=date_from,
+            date_to=date_to,
         )
+        serialized_items = _serialize_leads(db, items)
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -86,11 +148,45 @@ def list_leads_endpoint(
 
     total_pages = math.ceil(total / page_size) if total > 0 else 0
     return LeadListResponse(
-        items=[LeadResponse.model_validate(item) for item in items],
+        items=serialized_items,
         total=total,
         page=page,
         page_size=page_size,
         total_pages=total_pages,
+    )
+
+
+@router.get(
+    "/export",
+    status_code=status.HTTP_200_OK,
+    summary="Export filtered workspace leads as CSV",
+)
+def export_leads_endpoint(
+    lead_status: str | None = Query(default=None, alias="status"),
+    source: str | None = Query(default=None),
+    priority: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    assigned_to_user_id: int | None = Query(default=None, ge=0),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PlainTextResponse:
+    csv_body = lead_service.export_leads_csv(
+        db,
+        agency_id=ctx.agency.id,
+        status=lead_status,
+        source=source,
+        priority=priority,
+        search=search,
+        assigned_to_user_id=assigned_to_user_id,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    return PlainTextResponse(
+        content=csv_body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="leadflow-leads.csv"'},
     )
 
 
@@ -101,11 +197,21 @@ def list_leads_endpoint(
     summary="Get CRM lead and qualification analytics",
 )
 def get_lead_analytics_endpoint(
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    source: str | None = Query(default=None),
+    ctx: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> LeadAnalyticsResponse:
-    """Return aggregated lead counts, source/status breakdowns, and latest AI priority stats."""
+    """Return tenant-scoped lead counts, conversion rate, follow-up metrics, and AI stats."""
     try:
-        data = lead_service.get_lead_analytics(db)
+        data = lead_service.get_lead_analytics(
+            db,
+            agency_id=ctx.agency.id,
+            date_from=date_from,
+            date_to=date_to,
+            source=source,
+        )
         return LeadAnalyticsResponse(**data)  # type: ignore[arg-type]
     except SQLAlchemyError as exc:
         raise HTTPException(
@@ -122,11 +228,12 @@ def get_lead_analytics_endpoint(
 )
 def get_lead_endpoint(
     lead_id: int = Path(..., ge=1, description="Lead ID"),
+    ctx: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> LeadResponse:
-    """Retrieve a single lead by ID or return 404 if not found."""
+    """Retrieve a single tenant-scoped lead by ID or return 404 if not found."""
     try:
-        lead = lead_service.get_lead_by_id(db, lead_id)
+        lead = lead_service.get_lead_by_id(db, lead_id, agency_id=ctx.agency.id)
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -138,7 +245,7 @@ def get_lead_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Lead with id {lead_id} not found",
         )
-    return LeadResponse.model_validate(lead)
+    return _serialize_leads(db, [lead])[0]
 
 
 @router.put(
@@ -150,11 +257,18 @@ def get_lead_endpoint(
 def update_lead_endpoint(
     payload: LeadUpdate,
     lead_id: int = Path(..., ge=1, description="Lead ID"),
+    ctx: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> LeadResponse:
-    """Update an existing lead by ID or return 404 if not found."""
+    """Update an existing tenant-scoped lead by ID or return 404 if not found."""
     try:
-        lead = lead_service.update_lead(db, lead_id, payload)
+        lead = lead_service.update_lead(
+            db,
+            lead_id,
+            payload,
+            agency_id=ctx.agency.id,
+            actor=f"user:{ctx.user.id}",
+        )
     except DuplicateLeadError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -171,21 +285,27 @@ def update_lead_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Lead with id {lead_id} not found",
         )
-    return LeadResponse.model_validate(lead)
+    return _serialize_leads(db, [lead])[0]
 
 
 @router.delete(
     "/{lead_id}",
     status_code=status.HTTP_200_OK,
-    summary="Delete a lead by ID",
+    summary="Delete a lead by ID (OWNER or ADMIN)",
 )
 def delete_lead_endpoint(
     lead_id: int = Path(..., ge=1, description="Lead ID"),
+    ctx: AuthContext = Depends(require_roles("OWNER", "ADMIN")),
     db: Session = Depends(get_db),
 ) -> dict[str, int | str]:
-    """Delete an existing lead by ID or return 404 if not found."""
+    """Delete an existing tenant-scoped lead by ID (requires OWNER or ADMIN role)."""
     try:
-        deleted = lead_service.delete_lead(db, lead_id)
+        deleted = lead_service.delete_lead(
+            db,
+            lead_id,
+            agency_id=ctx.agency.id,
+            actor_user_id=ctx.user.id,
+        )
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

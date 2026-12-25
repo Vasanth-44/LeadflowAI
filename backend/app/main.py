@@ -4,8 +4,17 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.routes.audit import router as audit_router
+from app.api.routes.auth import router as auth_router
+from app.api.routes.crm import router as crm_router
+from app.api.routes.intake import router as intake_router
+from app.api.routes.integrations import router as integrations_router
 from app.api.routes.leads import router as leads_router
+from app.api.routes.notifications import router as notifications_router
+from app.api.routes.outbox import router as outbox_router
 from app.api.routes.qualifications import router as qualifications_router
+from app.api.routes.team import router as team_router
+from app.api.routes.workspace import router as workspace_router
 from app.core.config import settings
 
 logger = logging.getLogger("leadflow")
@@ -43,8 +52,17 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     )
 
 
+app.include_router(auth_router)
 app.include_router(leads_router)
+app.include_router(crm_router)
+app.include_router(outbox_router)
 app.include_router(qualifications_router)
+app.include_router(workspace_router)
+app.include_router(notifications_router)
+app.include_router(intake_router)
+app.include_router(team_router)
+app.include_router(integrations_router)
+app.include_router(audit_router)
 
 
 @app.get("/", tags=["System"], status_code=status.HTTP_200_OK)

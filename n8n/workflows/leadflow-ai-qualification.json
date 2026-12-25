@@ -2,7 +2,7 @@
   {
     "id": "C77wdMtrjzmqCF9I",
     "name": "LeadFLow AI",
-    "active": false,
+    "active": true,
     "nodes": [
       {
         "parameters": {
@@ -24,7 +24,7 @@
       },
       {
         "parameters": {
-          "jsCode": "const configuredSecret = (typeof process !== 'undefined' && process.env && process.env.N8N_WEBHOOK_SECRET) ? String(process.env.N8N_WEBHOOK_SECRET).trim() : '';\nconst headers = $json.headers ?? {};\nconst providedSecret = String(headers['x-webhook-secret'] ?? headers['X-Webhook-Secret'] ?? '').trim();\n\nconst isAuthorized = !configuredSecret || providedSecret === configuredSecret;\nconst apiBaseUrl = (typeof process !== 'undefined' && process.env && process.env.LEADFLOW_API_BASE_URL) ? String(process.env.LEADFLOW_API_BASE_URL).replace(/\\/$/, '') : 'http://host.docker.internal:8000';\n\nreturn {\n  json: {\n    ...$json,\n    isAuthorized,\n    authMode: configuredSecret ? 'header_secret' : 'local_dev_open',\n    apiBaseUrl\n  }\n};"
+          "jsCode": "const env = (typeof process !== 'undefined' && process.env) ? process.env : {};\nconst configuredSecret = env.N8N_WEBHOOK_SECRET ? String(env.N8N_WEBHOOK_SECRET).trim() : '';\nconst headers = $json.headers ?? {};\nconst providedSecret = String(headers['x-webhook-secret'] ?? headers['X-Webhook-Secret'] ?? '').trim();\n\nconst isAuthorized = !configuredSecret || providedSecret === configuredSecret;\nconst apiBaseUrl = env.LEADFLOW_API_BASE_URL ? String(env.LEADFLOW_API_BASE_URL).replace(/\\/$/, '') : 'http://host.docker.internal:8000';\nconst internalServiceSecret = env.INTERNAL_SERVICE_SECRET ? String(env.INTERNAL_SERVICE_SECRET).trim() : '';\nconst businessName = env.BUSINESS_NAME ? String(env.BUSINESS_NAME).trim() : 'Leadflow Demo Agency';\nconst fromEmail = env.SMTP_FROM_EMAIL ? String(env.SMTP_FROM_EMAIL).trim() : 'no-reply@leadflow.local';\n\nreturn {\n  json: {\n    ...$json,\n    isAuthorized,\n    authMode: configuredSecret ? 'header_secret' : 'local_dev_open',\n    apiBaseUrl,\n    internalServiceSecret,\n    businessName,\n    fromEmail\n  }\n};"
         },
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
@@ -79,7 +79,7 @@
       },
       {
         "parameters": {
-          "jsCode": "const body = $json.body ?? {};\nconst apiBaseUrl = $json.apiBaseUrl ?? 'http://host.docker.internal:8000';\nconst errors = [];\n\nconst name = typeof body.name === \"string\" ? body.name.trim() : \"\";\nconst email = typeof body.email === \"string\" ? body.email.trim().toLowerCase() : \"\";\nconst phone = typeof body.phone === \"string\" ? body.phone.trim() : \"\";\nconst source = typeof body.source === \"string\" ? body.source.trim().toLowerCase() : \"\";\nconst requirement = typeof body.requirement === \"string\" ? body.requirement.trim() : \"\";\n\nif (!name) {\n  errors.push(\"Name is required\");\n} else if (name.length > 120) {\n  errors.push(\"Name must not exceed 120 characters\");\n}\n\nif (email && !/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) {\n  errors.push(\"Invalid email format\");\n}\n\nif (phone.length > 20) {\n  errors.push(\"Phone must not exceed 20 characters\");\n} else if (\n  phone &&\n  (!/^[+()\\d\\s-]+$/.test(phone) || (phone.match(/\\d/g) || []).length < 7)\n) {\n  errors.push(\"Invalid phone number format\");\n}\n\nif (!source) {\n  errors.push(\"Source is required\");\n} else if (source.length > 50) {\n  errors.push(\"Source must not exceed 50 characters\");\n}\n\nif (!requirement) {\n  errors.push(\"Requirement is required\");\n}\n\nlet budget = null;\nif (body.budget !== undefined && body.budget !== null && body.budget !== \"\") {\n  const budgetString = String(body.budget).trim();\n  if (!/^\\d{1,10}(\\.\\d{1,2})?$/.test(budgetString)) {\n    errors.push(\"Budget must be non-negative with at most 12 digits and 2 decimal places\");\n  } else {\n    budget = Number(budgetString);\n    if (!Number.isFinite(budget)) {\n      errors.push(\"Budget must be a valid number\");\n    }\n  }\n}\n\nreturn {\n  json: {\n    isValid: errors.length === 0,\n    errors,\n    apiBaseUrl,\n    received_at: new Date().toISOString(),\n    lead: {\n      name,\n      email: email || null,\n      phone: phone || null,\n      source,\n      requirement,\n      budget\n    }\n  }\n};"
+          "jsCode": "const body = $json.body ?? {};\nconst apiBaseUrl = $json.apiBaseUrl ?? 'http://host.docker.internal:8000';\nconst businessName = $json.businessName ?? 'Leadflow Demo Agency';\nconst fromEmail = $json.fromEmail ?? 'no-reply@leadflow.local';\nconst errors = [];\n\nconst cleanOpt = (v, maxLen) => {\n  if (typeof v !== 'string') return null;\n  const t = v.trim();\n  return t ? t.slice(0, maxLen) : null;\n};\n\nconst name = typeof body.name === 'string' ? body.name.trim() : '';\nconst email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';\nconst phone = typeof body.phone === 'string' ? body.phone.trim() : '';\nconst source = typeof body.source === 'string' ? body.source.trim().toLowerCase() : '';\nconst requirement = typeof body.requirement === 'string' ? body.requirement.trim() : '';\n\nconst company = cleanOpt(body.company, 120);\nconst industry = cleanOpt(body.industry, 100);\nconst project_type = cleanOpt(body.project_type, 100);\nconst budget_currency = cleanOpt(body.budget_currency, 10)?.toUpperCase() || 'INR';\nconst timeline = cleanOpt(body.timeline, 100);\nconst additional_notes = cleanOpt(body.additional_notes, 3000);\nconst idempotency_key = cleanOpt(body.idempotency_key, 120);\nconst agency_slug = cleanOpt(body.agency_slug, 80) || 'default';\nconst fast_ack = body.fast_ack === true;\n\nif (!name) {\n  errors.push('Name is required');\n} else if (name.length > 120) {\n  errors.push('Name must not exceed 120 characters');\n}\n\nif (email && !/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) {\n  errors.push('Invalid email format');\n}\n\nif (phone.length > 20) {\n  errors.push('Phone must not exceed 20 characters');\n} else if (\n  phone &&\n  (!/^[+()\\d\\s-]+$/.test(phone) || (phone.match(/\\d/g) || []).length < 7)\n) {\n  errors.push('Invalid phone number format');\n}\n\nif (!source) {\n  errors.push('Source is required');\n} else if (source.length > 50) {\n  errors.push('Source must not exceed 50 characters');\n}\n\nif (!requirement) {\n  errors.push('Requirement is required');\n}\n\nlet budget = null;\nif (body.budget !== undefined && body.budget !== null && body.budget !== '') {\n  const budgetString = String(body.budget).trim();\n  if (!/^\\d{1,10}(\\.\\d{1,2})?$/.test(budgetString)) {\n    errors.push('Budget must be non-negative with at most 12 digits and 2 decimal places');\n  } else {\n    budget = Number(budgetString);\n    if (!Number.isFinite(budget)) {\n      errors.push('Budget must be a valid number');\n    }\n  }\n}\n\nreturn {\n  json: {\n    isValid: errors.length === 0,\n    errors,\n    apiBaseUrl,\n    businessName,\n    fromEmail,\n    fast_ack,\n    received_at: new Date().toISOString(),\n    lead: {\n      name,\n      email: email || null,\n      phone: phone || null,\n      company,\n      industry,\n      project_type,\n      source,\n      requirement,\n      budget,\n      budget_currency,\n      timeline,\n      additional_notes,\n      idempotency_key,\n      agency_slug\n    }\n  }\n};"
         },
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
@@ -136,6 +136,19 @@
         "parameters": {
           "method": "POST",
           "url": "={{ $json.apiBaseUrl + '/api/v1/leads' }}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Internal-Service-Secret",
+                "value": "={{ $env.INTERNAL_SERVICE_SECRET || '' }}"
+              },
+              {
+                "name": "X-Agency-Slug",
+                "value": "={{ $json.lead.agency_slug }}"
+              }
+            ]
+          },
           "sendBody": true,
           "specifyBody": "json",
           "jsonBody": "={{ $json.lead }}",
@@ -186,12 +199,13 @@
                   },
                   "conditions": [
                     {
-                      "id": "cond-create-201",
-                      "leftValue": "={{ $json.statusCode }}",
-                      "rightValue": 201,
+                      "id": "cond-create-201-or-200",
+                      "leftValue": "={{ $json.statusCode === 201 || $json.statusCode === 200 }}",
+                      "rightValue": "",
                       "operator": {
-                        "type": "number",
-                        "operation": "equals"
+                        "type": "boolean",
+                        "operation": "true",
+                        "singleValue": true
                       }
                     }
                   ],
@@ -267,10 +281,67 @@
       },
       {
         "parameters": {
+          "jsCode": "const cfg = $('Validate Lead Payload').first().json;\nconst createResp = $json;\nconst lead = createResp.body;\nconst isReplay = createResp.statusCode === 200;\nconst alreadyQualified = Boolean(lead.latest_qualification_status);\n\nconst customerName = String(lead.name || 'there').trim();\nconst customerEmail = lead.email ? String(lead.email).trim().toLowerCase() : '';\nconst businessName = String(cfg.businessName || 'Leadflow Demo Agency').trim();\nconst fromEmail = String(cfg.fromEmail || 'no-reply@leadflow.local').trim();\n\nconst escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nconst emailSubject = 'Thank you for contacting us';\nconst emailText = [\n  `Hello ${customerName},`,\n  '',\n  'Thank you for reaching out and sharing your project requirements.',\n  '',\n  'We have successfully received your inquiry.',\n  '',\n  'Our team will review the information and get back to you shortly.',\n  '',\n  'We appreciate your interest.',\n  '',\n  'Best regards,',\n  businessName,\n  'Powered by LEADFLOW AI'\n].join('\\n');\n\nconst emailHtml = `\n<!DOCTYPE html>\n<html lang=\"en\">\n<body style=\"margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;\">\n  <table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;\">\n    <tr>\n      <td style=\"background:#0b1120;padding:20px 24px;color:#ffffff;font-size:15px;font-weight:700;letter-spacing:-0.01em;\">\n        ${escapeHtml(businessName)}\n      </td>\n    </tr>\n    <tr>\n      <td style=\"padding:28px 24px;font-size:14px;line-height:1.65;color:#334155;\">\n        <p style=\"margin:0 0 16px 0;color:#0f172a;\">Hello ${escapeHtml(customerName)},</p>\n        <p style=\"margin:0 0 14px 0;\">Thank you for reaching out and sharing your project requirements.</p>\n        <p style=\"margin:0 0 14px 0;\">We have successfully received your inquiry.</p>\n        <p style=\"margin:0 0 18px 0;\">Our team will review the information and get back to you shortly.</p>\n        <p style=\"margin:0 0 24px 0;\">We appreciate your interest.</p>\n        <p style=\"margin:0;color:#0f172a;font-weight:600;\">Best regards,<br/>${escapeHtml(businessName)}</p>\n        <p style=\"margin:6px 0 0 0;font-size:12px;color:#64748b;\">Powered by LEADFLOW AI</p>\n      </td>\n    </tr>\n  </table>\n</body>\n</html>`.trim();\n\nreturn {\n  json: {\n    lead_id: lead.id,\n    is_replay: isReplay,\n    already_qualified: alreadyQualified,\n    fast_ack: Boolean(cfg.fast_ack),\n    apiBaseUrl: cfg.apiBaseUrl,\n    has_customer_email: Boolean(customerEmail),\n    email_payload: {\n      from: fromEmail,\n      to: customerEmail,\n      subject: emailSubject,\n      text: emailText,\n      html: emailHtml,\n      idempotency_key: `customer_confirm:${lead.id}`\n    }\n  }\n};"
+        },
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [1552, -160],
+        "id": "code-email-prep-01",
+        "name": "Prepare Customer Email"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "id": "cond-has-email",
+                "leftValue": "={{ $json.has_customer_email }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [1776, -160],
+        "id": "if-has-email-01",
+        "name": "Has Customer Email?"
+      },
+      {
+        "parameters": {
           "method": "POST",
-          "url": "={{ $('Validate Lead Payload').first().json.apiBaseUrl + '/api/v1/leads/' + $json.body.id + '/qualify' }}",
+          "url": "={{ $json.apiBaseUrl + '/api/v1/leads/' + $json.lead_id + '/notifications/prepare' }}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Internal-Service-Secret",
+                "value": "={{ $env.INTERNAL_SERVICE_SECRET || '' }}"
+              },
+              {
+                "name": "X-Agency-Slug",
+                "value": "={{ $('Validate Lead Payload').first().json.lead.agency_slug }}"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ { channel: 'email', notification_type: 'CUSTOMER_CONFIRMATION', recipient: $json.email_payload.to, idempotency_key: $json.email_payload.idempotency_key } }}",
           "options": {
-            "timeout": 180000,
+            "timeout": 10000,
             "response": {
               "response": {
                 "fullResponse": true,
@@ -281,7 +352,263 @@
         },
         "type": "n8n-nodes-base.httpRequest",
         "typeVersion": 4.5,
-        "position": [1552, -160],
+        "position": [2000, -256],
+        "id": "http-email-prep-01",
+        "name": "Check Email Idempotency",
+        "retryOnFail": false,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "id": "cond-should-email",
+                "leftValue": "={{ Boolean($json.body && $json.body.should_send) }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [2224, -256],
+        "id": "if-should-email-01",
+        "name": "Should Send Customer Email?"
+      },
+      {
+        "parameters": {
+          "fromEmail": "={{ $('Prepare Customer Email').first().json.email_payload.from }}",
+          "toEmail": "={{ $('Prepare Customer Email').first().json.email_payload.to }}",
+          "subject": "={{ $('Prepare Customer Email').first().json.email_payload.subject }}",
+          "emailFormat": "both",
+          "text": "={{ $('Prepare Customer Email').first().json.email_payload.text }}",
+          "html": "={{ $('Prepare Customer Email').first().json.email_payload.html }}",
+          "options": {}
+        },
+        "type": "n8n-nodes-base.emailSend",
+        "typeVersion": 2.1,
+        "position": [2448, -352],
+        "id": "smtp-send-customer-01",
+        "name": "Send Customer Confirmation Email",
+        "credentials": {
+          "smtp": {
+            "id": "leadflow-smtp-01",
+            "name": "Leadflow Mailpit SMTP"
+          }
+        },
+        "retryOnFail": false,
+        "onError": "continueErrorOutput"
+      },
+      {
+        "parameters": {
+          "method": "PATCH",
+          "url": "={{ $('Prepare Customer Email').first().json.apiBaseUrl + '/api/v1/notifications/' + $('Check Email Idempotency').first().json.body.notification.id }}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Internal-Service-Secret",
+                "value": "={{ $env.INTERNAL_SERVICE_SECRET || '' }}"
+              },
+              {
+                "name": "X-Agency-Slug",
+                "value": "={{ $('Validate Lead Payload').first().json.lead.agency_slug }}"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ { status: 'SENT' } }}",
+          "options": {
+            "timeout": 10000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [2688, -448],
+        "id": "http-email-sent-01",
+        "name": "Record Email Sent",
+        "retryOnFail": false,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "method": "PATCH",
+          "url": "={{ $('Prepare Customer Email').first().json.apiBaseUrl + '/api/v1/notifications/' + $('Check Email Idempotency').first().json.body.notification.id }}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Internal-Service-Secret",
+                "value": "={{ $env.INTERNAL_SERVICE_SECRET || '' }}"
+              },
+              {
+                "name": "X-Agency-Slug",
+                "value": "={{ $('Validate Lead Payload').first().json.lead.agency_slug }}"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ { status: 'FAILED', last_error: ($json.message || $json.error?.message || 'SMTP delivery failed').slice(0, 500) } }}",
+          "options": {
+            "timeout": 10000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [2688, -256],
+        "id": "http-email-failed-01",
+        "name": "Record Email Failed",
+        "retryOnFail": false,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "id": "cond-replay-skip-qual",
+                "leftValue": "={{ $('Prepare Customer Email').first().json.is_replay && $('Prepare Customer Email').first().json.already_qualified }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [2944, -144],
+        "id": "if-replay-done-01",
+        "name": "Is Already Qualified Replay?"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify((() => { const ctx = $('Prepare Customer Email').first().json; const lead = $('Create Lead - FastAPI').first().json.body; return { status: 'idempotent_replay', lead_created: true, qualified: true, lead_id: ctx.lead_id, score: lead.latest_qualification_score, priority: lead.latest_qualification_status, customer_email_status: 'skipped_idempotent' }; })()) }}",
+          "options": {
+            "responseCode": 200
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [3184, -320],
+        "id": "resp-replay-ok-01",
+        "name": "Respond - Idempotent Replay"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "id": "cond-fast-ack",
+                "leftValue": "={{ $('Prepare Customer Email').first().json.fast_ack }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [3184, -96],
+        "id": "if-fast-ack-01",
+        "name": "Should Fast Ack?"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify((() => { const hasRun = (name) => { try { return Boolean($(name).isExecuted); } catch (e) { return false; } }; const ctx = $('Prepare Customer Email').first().json; const emailStatus = !ctx.has_customer_email ? 'no_customer_email' : (hasRun('Record Email Sent') ? 'sent' : (hasRun('Record Email Failed') ? 'failed_non_blocking' : 'skipped_idempotent')); return { status: 'accepted', lead_created: true, lead_id: ctx.lead_id, customer_email_status: emailStatus }; })()) }}",
+          "options": {
+            "responseCode": 201
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [3408, -224],
+        "id": "resp-fast-ack-01",
+        "name": "Respond - Inquiry Accepted"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $('Prepare Customer Email').first().json.apiBaseUrl + '/api/v1/leads/' + $('Prepare Customer Email').first().json.lead_id + '/qualify' }}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Internal-Service-Secret",
+                "value": "={{ $env.INTERNAL_SERVICE_SECRET || '' }}"
+              },
+              {
+                "name": "X-Agency-Slug",
+                "value": "={{ $('Validate Lead Payload').first().json.lead.agency_slug }}"
+              }
+            ]
+          },
+          "options": {
+            "timeout": 240000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [3648, -96],
         "id": "qualify-lead-gemini-01",
         "name": "Qualify Lead - Gemini AI",
         "retryOnFail": false,
@@ -313,21 +640,52 @@
         },
         "type": "n8n-nodes-base.if",
         "typeVersion": 2.4,
-        "position": [1792, -160],
+        "position": [3888, -96],
         "id": "if-ai-result-01",
         "name": "Handle AI Result"
       },
       {
         "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "id": "cond-not-fast-ack-err",
+                "leftValue": "={{ !$('Prepare Customer Email').first().json.fast_ack }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [4128, 160],
+        "id": "if-respond-gemini-err-01",
+        "name": "Should Respond Gemini Failure?"
+      },
+      {
+        "parameters": {
           "respondWith": "json",
-          "responseBody": "={{ JSON.stringify({ status: 'qualification_failed', lead_created: true, qualified: false, lead_id: $('Create Lead - FastAPI').first().json.body.id, upstream_status: $json.statusCode ?? 502, message: $json.body?.detail ?? 'Lead was saved, but Gemini qualification failed.' }) }}",
+          "responseBody": "={{ JSON.stringify({ status: 'qualification_failed', lead_created: true, qualified: false, lead_id: $('Prepare Customer Email').first().json.lead_id, upstream_status: $json.statusCode ?? 502, message: $json.body?.detail ?? 'Lead was saved, but Gemini qualification failed.' }) }}",
           "options": {
             "responseCode": 502
           }
         },
         "type": "n8n-nodes-base.respondToWebhook",
         "typeVersion": 1.5,
-        "position": [2032, 128],
+        "position": [4368, 160],
         "id": "resp-gemini-fail-01",
         "name": "Respond - Gemini Failure"
       },
@@ -418,7 +776,7 @@
         },
         "type": "n8n-nodes-base.switch",
         "typeVersion": 3.4,
-        "position": [2032, -160],
+        "position": [4128, -96],
         "id": "switch-route-priority-01",
         "name": "Route Lead by Priority"
       },
@@ -443,7 +801,7 @@
         },
         "type": "n8n-nodes-base.set",
         "typeVersion": 3.4,
-        "position": [2288, -352],
+        "position": [4368, -288],
         "id": "set-hot-queue-01",
         "name": "HOT - Sales Queue"
       },
@@ -468,7 +826,7 @@
         },
         "type": "n8n-nodes-base.set",
         "typeVersion": 3.4,
-        "position": [2288, -208],
+        "position": [4368, -144],
         "id": "set-warm-queue-01",
         "name": "WARM - Follow-up Queue"
       },
@@ -493,7 +851,7 @@
         },
         "type": "n8n-nodes-base.set",
         "typeVersion": 3.4,
-        "position": [2288, -64],
+        "position": [4368, 0],
         "id": "set-cold-queue-01",
         "name": "COLD - Nurture Queue"
       },
@@ -518,17 +876,17 @@
         },
         "type": "n8n-nodes-base.set",
         "typeVersion": 3.4,
-        "position": [2288, 80],
+        "position": [4368, 120],
         "id": "set-fallback-queue-01",
         "name": "Fallback - Unknown Priority"
       },
       {
         "parameters": {
-          "jsCode": "const env = (typeof process !== 'undefined' && process.env) ? process.env : {};\nconst tgToken = String(env.N8N_TELEGRAM_BOT_TOKEN ?? '').trim();\nconst tgChatId = String(env.N8N_TELEGRAM_CHAT_ID ?? '').trim();\nconst sendTelegram = Boolean(tgToken && tgChatId && $json.priority === 'HOT');\n\nconst channelMap = {\n  HOT: 'telegram_and_email',\n  WARM: 'email_followup',\n  COLD: 'nurture_sequence'\n};\n\nconst subject = `[${$json.priority} LEAD] Score ${$json.score}/100 - Lead #${$json.lead_id}`;\nconst alertText = `${subject}\\nQueue: ${$json.queue}\\nAction: ${$json.routing_action}\\nSummary: ${$json.summary}`;\n\nreturn {\n  json: {\n    ...$json,\n    notification: {\n      channel: channelMap[$json.priority] ?? 'manual_review',\n      subject,\n      status: sendTelegram ? 'dispatching_telegram' : 'queued_locally',\n      telegram_url: sendTelegram ? `https://api.telegram.org/bot${tgToken}/sendMessage` : null,\n      telegram_chat_id: sendTelegram ? tgChatId : null,\n      alert_text: alertText,\n      send_telegram: sendTelegram\n    }\n  }\n};"
+          "jsCode": "const env = (typeof process !== 'undefined' && process.env) ? process.env : {};\nconst tgToken = String(env.N8N_TELEGRAM_BOT_TOKEN ?? '').trim();\nconst tgChatId = String(env.N8N_TELEGRAM_CHAT_ID ?? '').trim();\nconst sendTelegram = Boolean(tgToken && tgChatId && $json.priority === 'HOT');\n\nconst channelMap = {\n  HOT: 'telegram_and_email',\n  WARM: 'email_followup',\n  COLD: 'nurture_sequence'\n};\n\nconst tgSubject = `[${$json.priority} LEAD] Score ${$json.score}/100 - Lead #${$json.lead_id}`;\nconst alertText = `${tgSubject}\\nQueue: ${$json.queue}\\nAction: ${$json.routing_action}\\nSummary: ${$json.summary}`;\n\nreturn {\n  json: {\n    ...$json,\n    notification: {\n      channel: channelMap[$json.priority] ?? 'manual_review',\n      subject: tgSubject,\n      status: sendTelegram ? 'dispatching_telegram' : 'queued_locally',\n      telegram_url: sendTelegram ? `https://api.telegram.org/bot${tgToken}/sendMessage` : null,\n      telegram_chat_id: sendTelegram ? tgChatId : null,\n      alert_text: alertText,\n      send_telegram: sendTelegram\n    }\n  }\n};"
         },
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
-        "position": [2544, -144],
+        "position": [4608, -96],
         "id": "code-notify-prep-01",
         "name": "Prepare Notification Alert"
       },
@@ -559,7 +917,7 @@
         },
         "type": "n8n-nodes-base.if",
         "typeVersion": 2.4,
-        "position": [2784, -144],
+        "position": [4832, -96],
         "id": "if-send-tg-01",
         "name": "Should Send Telegram Alert?"
       },
@@ -582,7 +940,7 @@
         },
         "type": "n8n-nodes-base.httpRequest",
         "typeVersion": 4.5,
-        "position": [3024, -240],
+        "position": [5072, -192],
         "id": "http-send-tg-01",
         "name": "Send Telegram HOT Alert",
         "retryOnFail": false,
@@ -590,15 +948,46 @@
       },
       {
         "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "id": "cond-sync-resp",
+                "leftValue": "={{ !$('Prepare Customer Email').first().json.fast_ack }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [5312, -96],
+        "id": "if-sync-respond-01",
+        "name": "Should Send Sync Response?"
+      },
+      {
+        "parameters": {
           "respondWith": "json",
-          "responseBody": "={{ JSON.stringify((() => { const base = $('Prepare Notification Alert').first().json; const tgSent = base.notification.send_telegram && $json.statusCode === 200; return { status: 'qualified', lead_created: true, qualified: true, lead_id: base.lead_id, qualification_id: base.qualification_id, score: base.score, priority: base.priority, routing_action: base.routing_action, queue: base.queue, notification_channel: base.notification.channel, notification_status: base.notification.send_telegram ? (tgSent ? 'sent' : 'failed_non_blocking') : 'queued_locally', summary: base.summary, created_at: base.created_at }; })()) }}",
+          "responseBody": "={{ JSON.stringify((() => { const hasRun = (name) => { try { return Boolean($(name).isExecuted); } catch (e) { return false; } }; const base = $('Prepare Notification Alert').first().json; const ctx = $('Prepare Customer Email').first().json; const emailStatus = !ctx.has_customer_email ? 'no_customer_email' : (hasRun('Record Email Sent') ? 'sent' : (hasRun('Record Email Failed') ? 'failed_non_blocking' : 'skipped_idempotent')); let tgSent = false; if (base.notification.send_telegram && hasRun('Send Telegram HOT Alert')) { try { tgSent = $('Send Telegram HOT Alert').first().json.statusCode === 200; } catch (e) { tgSent = false; } } return { status: 'qualified', lead_created: true, qualified: true, lead_id: base.lead_id, qualification_id: base.qualification_id, score: base.score, priority: base.priority, routing_action: base.routing_action, queue: base.queue, customer_email_status: emailStatus, notification_channel: base.notification.channel, notification_status: base.notification.send_telegram ? (tgSent ? 'sent' : 'failed_non_blocking') : 'queued_locally', summary: base.summary, created_at: base.created_at }; })()) }}",
           "options": {
             "responseCode": 201
           }
         },
         "type": "n8n-nodes-base.respondToWebhook",
         "typeVersion": 1.5,
-        "position": [3280, -144],
+        "position": [5552, -160],
         "id": "resp-success-01",
         "name": "Respond - Qualification Success"
       }
@@ -607,265 +996,254 @@
       "Webhook": {
         "main": [
           [
-            {
-              "node": "Verify Webhook Auth",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Verify Webhook Auth", "type": "main", "index": 0 }
           ]
         ]
       },
       "Verify Webhook Auth": {
         "main": [
           [
-            {
-              "node": "Is Authorized?",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Is Authorized?", "type": "main", "index": 0 }
           ]
         ]
       },
       "Is Authorized?": {
         "main": [
           [
-            {
-              "node": "Validate Lead Payload",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Validate Lead Payload", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "Respond - Unauthorized",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Respond - Unauthorized", "type": "main", "index": 0 }
           ]
         ]
       },
       "Validate Lead Payload": {
         "main": [
           [
-            {
-              "node": "Is Lead Valid?",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Is Lead Valid?", "type": "main", "index": 0 }
           ]
         ]
       },
       "Is Lead Valid?": {
         "main": [
           [
-            {
-              "node": "Create Lead - FastAPI",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Create Lead - FastAPI", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "Respond - Validation Error",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Respond - Validation Error", "type": "main", "index": 0 }
           ]
         ]
       },
       "Create Lead - FastAPI": {
         "main": [
           [
-            {
-              "node": "Handle Create Lead Result",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Handle Create Lead Result", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "Respond - Backend Unavailable",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Respond - Backend Unavailable", "type": "main", "index": 0 }
           ]
         ]
       },
       "Handle Create Lead Result": {
         "main": [
           [
-            {
-              "node": "Qualify Lead - Gemini AI",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Prepare Customer Email", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "Respond - Duplicate Lead",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Respond - Duplicate Lead", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "Respond - Create Lead Error",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Respond - Create Lead Error", "type": "main", "index": 0 }
+          ]
+        ]
+      },
+      "Prepare Customer Email": {
+        "main": [
+          [
+            { "node": "Has Customer Email?", "type": "main", "index": 0 }
+          ]
+        ]
+      },
+      "Has Customer Email?": {
+        "main": [
+          [
+            { "node": "Check Email Idempotency", "type": "main", "index": 0 }
+          ],
+          [
+            { "node": "Is Already Qualified Replay?", "type": "main", "index": 0 }
+          ]
+        ]
+      },
+      "Check Email Idempotency": {
+        "main": [
+          [
+            { "node": "Should Send Customer Email?", "type": "main", "index": 0 }
+          ]
+        ]
+      },
+      "Should Send Customer Email?": {
+        "main": [
+          [
+            { "node": "Send Customer Confirmation Email", "type": "main", "index": 0 }
+          ],
+          [
+            { "node": "Is Already Qualified Replay?", "type": "main", "index": 0 }
+          ]
+        ]
+      },
+      "Send Customer Confirmation Email": {
+        "main": [
+          [
+            { "node": "Record Email Sent", "type": "main", "index": 0 }
+          ],
+          [
+            { "node": "Record Email Failed", "type": "main", "index": 0 }
+          ]
+        ]
+      },
+      "Record Email Sent": {
+        "main": [
+          [
+            { "node": "Is Already Qualified Replay?", "type": "main", "index": 0 }
+          ]
+        ]
+      },
+      "Record Email Failed": {
+        "main": [
+          [
+            { "node": "Is Already Qualified Replay?", "type": "main", "index": 0 }
+          ]
+        ]
+      },
+      "Is Already Qualified Replay?": {
+        "main": [
+          [
+            { "node": "Respond - Idempotent Replay", "type": "main", "index": 0 }
+          ],
+          [
+            { "node": "Should Fast Ack?", "type": "main", "index": 0 }
+          ]
+        ]
+      },
+      "Should Fast Ack?": {
+        "main": [
+          [
+            { "node": "Respond - Inquiry Accepted", "type": "main", "index": 0 }
+          ],
+          [
+            { "node": "Qualify Lead - Gemini AI", "type": "main", "index": 0 }
+          ]
+        ]
+      },
+      "Respond - Inquiry Accepted": {
+        "main": [
+          [
+            { "node": "Qualify Lead - Gemini AI", "type": "main", "index": 0 }
           ]
         ]
       },
       "Qualify Lead - Gemini AI": {
         "main": [
           [
-            {
-              "node": "Handle AI Result",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Handle AI Result", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "Respond - Gemini Failure",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Should Respond Gemini Failure?", "type": "main", "index": 0 }
           ]
         ]
       },
       "Handle AI Result": {
         "main": [
           [
-            {
-              "node": "Route Lead by Priority",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Route Lead by Priority", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "Respond - Gemini Failure",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Should Respond Gemini Failure?", "type": "main", "index": 0 }
           ]
+        ]
+      },
+      "Should Respond Gemini Failure?": {
+        "main": [
+          [
+            { "node": "Respond - Gemini Failure", "type": "main", "index": 0 }
+          ],
+          []
         ]
       },
       "Route Lead by Priority": {
         "main": [
           [
-            {
-              "node": "HOT - Sales Queue",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "HOT - Sales Queue", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "WARM - Follow-up Queue",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "WARM - Follow-up Queue", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "COLD - Nurture Queue",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "COLD - Nurture Queue", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "Fallback - Unknown Priority",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Fallback - Unknown Priority", "type": "main", "index": 0 }
           ]
         ]
       },
       "HOT - Sales Queue": {
         "main": [
           [
-            {
-              "node": "Prepare Notification Alert",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Prepare Notification Alert", "type": "main", "index": 0 }
           ]
         ]
       },
       "WARM - Follow-up Queue": {
         "main": [
           [
-            {
-              "node": "Prepare Notification Alert",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Prepare Notification Alert", "type": "main", "index": 0 }
           ]
         ]
       },
       "COLD - Nurture Queue": {
         "main": [
           [
-            {
-              "node": "Prepare Notification Alert",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Prepare Notification Alert", "type": "main", "index": 0 }
           ]
         ]
       },
       "Fallback - Unknown Priority": {
         "main": [
           [
-            {
-              "node": "Prepare Notification Alert",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Prepare Notification Alert", "type": "main", "index": 0 }
           ]
         ]
       },
       "Prepare Notification Alert": {
         "main": [
           [
-            {
-              "node": "Should Send Telegram Alert?",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Should Send Telegram Alert?", "type": "main", "index": 0 }
           ]
         ]
       },
       "Should Send Telegram Alert?": {
         "main": [
           [
-            {
-              "node": "Send Telegram HOT Alert",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Send Telegram HOT Alert", "type": "main", "index": 0 }
           ],
           [
-            {
-              "node": "Respond - Qualification Success",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Should Send Sync Response?", "type": "main", "index": 0 }
           ]
         ]
       },
       "Send Telegram HOT Alert": {
         "main": [
           [
-            {
-              "node": "Respond - Qualification Success",
-              "type": "main",
-              "index": 0
-            }
+            { "node": "Should Send Sync Response?", "type": "main", "index": 0 }
           ]
+        ]
+      },
+      "Should Send Sync Response?": {
+        "main": [
+          [
+            { "node": "Respond - Qualification Success", "type": "main", "index": 0 }
+          ],
+          []
         ]
       }
     },

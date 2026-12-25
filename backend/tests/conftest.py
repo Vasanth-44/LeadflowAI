@@ -13,6 +13,7 @@ import pytest  # noqa: E402
 from sqlalchemy import URL, create_engine, text  # noqa: E402
 
 from app.core.config import settings  # noqa: E402
+from app.core.rate_limit import auth_rate_limiter, intake_rate_limiter  # noqa: E402
 from app.database import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -21,6 +22,40 @@ assert settings.db_name == "leadflow_test", (
 )
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+class CsrfTestClient(TestClient):
+    """TestClient subclass that forwards leadflow_csrf cookie as X-CSRF-Token on mutations."""
+
+    def request(self, method: str, url: str, **kwargs):  # type: ignore[override]
+        headers = dict(kwargs.pop("headers", {}) or {})
+        if method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+            csrf = self.cookies.get("leadflow_csrf")
+            if csrf and not any(k.lower() == "x-csrf-token" for k in headers):
+                headers["X-CSRF-Token"] = csrf
+        return super().request(method, url, headers=headers, **kwargs)
+
+
+def register_and_authenticate(
+    test_client: TestClient,
+    *,
+    full_name: str = "Workspace Owner",
+    email: str = "owner@testagency.local",
+    password: str = "StrongPass#2026",
+    agency_name: str = "Test Agency",
+) -> dict:
+    """Register a fresh workspace owner via real HTTP cookie auth and return auth user JSON."""
+    resp = test_client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": full_name,
+            "email": email,
+            "password": password,
+            "agency_name": agency_name,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
 
 
 def _ensure_test_database_exists() -> None:
@@ -57,20 +92,45 @@ def apply_test_migrations() -> Generator[None, None, None]:
     yield
 
 
+def _reset_test_state() -> None:
+    intake_rate_limiter.reset()
+    auth_rate_limiter.reset()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "TRUNCATE TABLE password_reset_tokens, user_sessions, users, "
+                "leads RESTART IDENTITY CASCADE"
+            )
+        )
+        conn.execute(text("DELETE FROM agencies WHERE id > 1"))
+        conn.execute(
+            text(
+                "SELECT setval(pg_get_serial_sequence('agencies', 'id'), "
+                "COALESCE((SELECT MAX(id) FROM agencies), 1))"
+            )
+        )
+
+
 @pytest.fixture(autouse=True)
 def clean_leads_table() -> Generator[None, None, None]:
     """Keep the isolated test tables clean for every test."""
-    with engine.begin() as conn:
-        conn.execute(text("TRUNCATE TABLE leads RESTART IDENTITY CASCADE"))
+    _reset_test_state()
     yield
-    with engine.begin() as conn:
-        conn.execute(text("TRUNCATE TABLE leads RESTART IDENTITY CASCADE"))
+    _reset_test_state()
 
 
 @pytest.fixture()
 def client() -> Generator[TestClient, None, None]:
-    """Yield a FastAPI TestClient backed by leadflow_test."""
-    with TestClient(app) as test_client:
+    """Yield an unauthenticated FastAPI TestClient backed by leadflow_test."""
+    with CsrfTestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture()
+def auth_client() -> Generator[TestClient, None, None]:
+    """Yield an authenticated OWNER TestClient backed by leadflow_test."""
+    with CsrfTestClient(app) as test_client:
+        register_and_authenticate(test_client)
         yield test_client
 
 
